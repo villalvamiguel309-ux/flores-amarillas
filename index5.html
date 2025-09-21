@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Flores amarillas — Editor sencillo (guarda video)</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--accent:#ffd54f}
+    *{box-sizing:border-box;font-family:Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial}
+    body{margin:0;min-height:100vh;background:linear-gradient(180deg,#071024 0%, #0b1220 60%);color:#e6eef8;display:flex;align-items:center;justify-content:center;padding:28px}
+    .app{width:980px;max-width:98%;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(0,0,0,0.04));border-radius:12px;padding:16px;box-shadow:0 8px 30px rgba(2,6,23,0.6)}
+    header{display:flex;gap:14px;align-items:center}
+    header h1{font-size:18px;margin:0}
+    .row{display:flex;gap:12px;margin-top:12px}
+    .left{flex:1}
+    .stage{position:relative;background:#000;border-radius:10px;overflow:hidden;height:540px;display:flex;align-items:center;justify-content:center}
+    video, canvas{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover}
+    .controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+    .btn{background:var(--accent);color:#061018;padding:8px 12px;border-radius:8px;border:none;font-weight:600;cursor:pointer;text-decoration:none}
+    .btn.secondary{background:transparent;color:#d7e8ff;border:1px solid rgba(255,255,255,0.06)}
+    .inputs{display:flex;gap:8px;align-items:center}
+    label{font-size:13px;color:#cfe6ff}
+    .uploader{display:flex;gap:8px;align-items:center}
+    input[type=file]{display:none}
+    .hint{font-size:12px;color:#a9c4ff}
+    footer{margin-top:12px;font-size:12px;color:#99b7ff}
+    .setting{display:flex;gap:6px;align-items:center}
+    .small{font-size:13px;color:#cfe6ff}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <img src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='36' height='36'><rect rx='8' width='100%' height='100%' fill='%23ffd54f'/><text x='50%' y='54%' font-size='20' font-family='sans-serif' fill='%2300141a' text-anchor='middle'>🌼</text></svg>" alt="logo" style="width:44px;height:44px;border-radius:9px;" />
+      <div>
+        <h1>Flores amarillas — Editor/Exportador</h1>
+        <div class="hint">Pega un enlace de vídeo (TikTok URL) o sube un archivo. Reproduce, ajusta la animación y exporta.</div>
+      </div>
+    </header>
+
+    <div class="row">
+      <div class="left">
+        <div class="stage" id="stage">
+          <video id="video" crossorigin="anonymous" playsinline muted></video>
+          <canvas id="canvas"></canvas>
+        </div>
+
+        <div class="controls">
+          <div class="uploader">
+            <label class="btn secondary" for="file">Subir video</label>
+            <input id="file" type="file" accept="video/*" />
+            <button id="loadUrl" class="btn secondary">Pegar URL</button>
+          </div>
+
+          <button id="play" class="btn">Reproducir / Pausar</button>
+          <button id="record" class="btn">Comenzar grabación</button>
+          <!-- AHORA es un <a>, no un <button> -->
+          <a id="download" class="btn" style="pointer-events:none;opacity:0.6;">Descargar video</a>
+
+          <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
+            <div class="setting small">Cantidad: <input id="count" type="range" min="3" max="80" value="18" /></div>
+            <div class="setting small">Tamaño: <input id="size" type="range" min="10" max="120" value="36" /></div>
+            <div class="setting small">Velocidad: <input id="speed" type="range" min="0.2" max="3" step="0.1" value="1" /></div>
+          </div>
+        </div>
+
+        <footer>
+          Guarda como WebM (navegador moderno). Para MP4 conviene usar un conversor si tu navegador no exporta MP4.
+        </footer>
+      </div>
+    </div>
+  </div>
+
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const playBtn = document.getElementById('play');
+const recordBtn = document.getElementById('record');
+const downloadBtn = document.getElementById('download');
+const fileInput = document.getElementById('file');
+const loadUrlBtn = document.getElementById('loadUrl');
+const countSlider = document.getElementById('count');
+const sizeSlider = document.getElementById('size');
+const speedSlider = document.getElementById('speed');
+
+let flowers = [];
+let animId = null;
+let recorder = null;
+let recordedChunks = [];
+let recording = false;
+
+function resize() {
+  const rect = document.getElementById('stage').getBoundingClientRect();
+  canvas.width = rect.width;
+  canvas.height = rect.height;
+}
+
+window.addEventListener('resize', resize);
+
+function drawFlower(x,y,scale,rot,alpha){
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.rotate(rot);
+  ctx.globalAlpha = alpha;
+
+  for(let i=0;i<6;i++){
+    ctx.beginPath();
+    ctx.ellipse(0, scale*0.6, scale*0.35, scale*0.85, (Math.PI*2/6)*i, 0, Math.PI*2);
+    ctx.fillStyle = '#ffd54f';
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.arc(0,0,scale*0.45,0,Math.PI*2);
+  ctx.fillStyle = '#ffb300';
+  ctx.fill();
+
+  ctx.restore();
+}
+
+class Flower {
+  constructor(w,h){ this.reset(w,h); }
+  reset(w,h){
+    this.x = Math.random()*w;
+    this.y = Math.random()*h;
+    this.baseY = this.y;
+    this.vx = (Math.random()-0.5)*0.6;
+    this.scale = (parseInt(sizeSlider.value)||36) * (0.5 + Math.random()*0.9)/36 * (w/800);
+    this.rot = Math.random()*Math.PI*2;
+    this.speed = (parseFloat(speedSlider.value)||1)*(0.2+Math.random()*1.2);
+    this.alpha = 0.9*(0.6+Math.random()*0.4);
+    this.phase = Math.random()*Math.PI*2;
+  }
+  update(dt,w,h){
+    this.x += this.vx * this.speed * dt;
+    this.phase += 0.004*this.speed*dt;
+    this.y = this.baseY + Math.sin(this.phase*2)*6*this.scale;
+    this.rot += 0.002*this.speed*dt;
+    if(this.x<-100 || this.x> w+100) this.x = (Math.random()*w);
+    if(this.y < -100 || this.y > h+100) this.reset(w,h);
+  }
+  draw(){ drawFlower(this.x,this.y,this.scale,this.rot,this.alpha); }
+}
+
+function ensureFlowers(){
+  const w = canvas.width, h = canvas.height;
+  const target = parseInt(countSlider.value)||18;
+  while(flowers.length < target){ flowers.push(new Flower(w,h)); }
+  while(flowers.length > target){ flowers.pop(); }
+}
+
+function renderLoop(ts){
+  const dt = 16 * (parseFloat(speedSlider.value)||1);
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  if(video.readyState >= 2){
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const cw = canvas.width, ch = canvas.height;
+    const videoRatio = vw/vh, canvasRatio = cw/ch;
+    let dw, dh, dx, dy;
+    if(videoRatio > canvasRatio){
+      dh = ch; dw = dh * videoRatio; dx = -(dw-cw)/2; dy = 0;
+    } else {
+      dw = cw; dh = dw / videoRatio; dx = 0; dy = -(dh-ch)/2;
+    }
+    try{ ctx.drawImage(video, dx, dy, dw, dh); }catch(e){}
+  } else {
+    ctx.fillStyle = '#061826'; ctx.fillRect(0,0,canvas.width,canvas.height);
+  }
+
+  ensureFlowers();
+  flowers.forEach(f=>{ f.update(dt, canvas.width, canvas.height); f.draw(); });
+
+  animId = requestAnimationFrame(renderLoop);
+}
+
+function startPreview(){
+  resize(); ensureFlowers();
+  if(!animId) animId = requestAnimationFrame(renderLoop);
+}
+
+playBtn.addEventListener('click', ()=>{
+  if(video.paused){ video.play(); playBtn.textContent = 'Pausar'; } 
+  else { video.pause(); playBtn.textContent = 'Reproducir / Pausar'; }
+});
+
+fileInput.addEventListener('change', (e)=>{
+  const f = e.target.files[0]; if(!f) return;
+  const url = URL.createObjectURL(f); loadVideo(url, true);
+});
+
+loadUrlBtn.addEventListener('click', ()=>{
+  const url = prompt('Pega aquí la URL pública del vídeo:');
+  if(url) loadVideo(url, false);
+});
+
+function loadVideo(src,isObjectURL){
+  video.pause(); video.src = src; video.crossOrigin='anonymous';
+  video.load(); video.muted=false; video.playsInline=true;
+  video.addEventListener('loadedmetadata', ()=>{
+    resize(); startPreview(); video.play().catch(()=>{});
+  }, {once:true});
+  if(isObjectURL){ setTimeout(()=>{ try{ URL.revokeObjectURL(src);}catch(e){} },60000); }
+}
+
+recordBtn.addEventListener('click', ()=>{
+  if(recording){
+    recorder.stop();
+    recordBtn.textContent = 'Comenzar grabación';
+    recording = false;
+    return;
+  }
+
+  resize();
+  recordedChunks = [];
+  const stream = canvas.captureStream(30);
+
+  recorder = new MediaRecorder(stream, {mimeType:'video/webm;codecs=vp9'});
+  recorder.ondataavailable = e=>{ if(e.data && e.data.size) recordedChunks.push(e.data); };
+  recorder.onstop = ()=>{
+    const blob = new Blob(recordedChunks, {type:'video/webm'});
+    const url = URL.createObjectURL(blob);
+
+    downloadBtn.href = url;
+    downloadBtn.download = 'flores-amarillas.webm';
+    downloadBtn.style.pointerEvents = 'auto';
+    downloadBtn.style.opacity = '1';
+  };
+
+  recorder.start();
+  recording = true;
+  recordBtn.textContent = 'Detener grabación';
+});
+</script>
+</body>
+</html>
